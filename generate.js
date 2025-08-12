@@ -1,98 +1,52 @@
-// generate.js — tolerant of plugTypes vs plug_types; frequency number/string
+// generate.js - builds /countries/*.html from data.json
 const fs = require('fs');
 const path = require('path');
-const data = require('./data.json');
 
-const siteUrl = process.env.SITE_URL || 'https://example.com';
-const today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-const countriesDir = path.join(__dirname, 'countries');
-if (!fs.existsSync(countriesDir)) fs.mkdirSync(countriesDir);
+const DATA_PATH = path.join(__dirname, 'data.json');
+const OUT_DIR = path.join(__dirname, 'countries');
+if (!fs.existsSync(OUT_DIR)) fs.mkdirSync(OUT_DIR);
 
-function normPlugs(entry) {
-  const plugs = entry.plug_types || entry.plugTypes || entry.plugs;
-  if (Array.isArray(plugs)) return plugs;
-  if (typeof plugs === 'string') return plugs.split(/[\s,]+/).filter(Boolean);
-  return [];
-}
-function normFreq(entry) {
-  const f = entry.frequency;
-  if (typeof f === 'number') return `${f}Hz`;
-  if (typeof f === 'string') return /hz$/i.test(f) ? f : `${f}Hz`;
-  return '';
-}
+const siteUrl = process.env.SITE_URL || process.env.DEPLOY_PRIME_URL || '';
 
-function htmlPage(title, body, desc, urlPath) {
-  const canonical = `${siteUrl}${urlPath}`;
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "TravelInformation",
-    "name": title,
-    "description": desc,
-    "mainEntityOfPage": canonical,
-    "url": canonical,
-    "dateModified": today,
-    "publisher": {
-      "@type": "Organization",
-      "name": "TravelPlugGuide",
-      "logo": { "@type": "ImageObject", "url": `${siteUrl}/assets/logo-128.png` }
-    }
-  };
-  const meta = `
-<link rel="canonical" href="${canonical}">
-<meta name="description" content="${desc}">
-<meta property="og:title" content="${title}">
-<meta property="og:description" content="${desc}">
-<meta property="og:image" content="${siteUrl}/assets/logo-128.png">
-<meta property="og:url" content="${canonical}">
-<meta property="og:type" content="website">
-<meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="${title}">
-<meta name="twitter:description" content="${desc}">
-<meta name="twitter:image" content="${siteUrl}/assets/logo-128.png">
-<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>
-`;
-  return `<!DOCTYPE html><html lang="en"><head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title} · TravelPlugGuide</title>
-${meta}
-<link rel="icon" href="/assets/favicon.ico">
-<link rel="stylesheet" href="/style.css">
-</head><body>
-<header>
-<div class="logo"><img class="logo-mark" src="/assets/logo-32.png" alt=""><strong>TravelPlugGuide</strong></div>
-<nav class="nav">
-<a href="/index.html">Home</a>
-<a href="/plug-voltage.html">Plug & Voltage</a>
-<a href="/appliance-checker.html">Appliance Checker</a>
-<a href="/blog/index.html">Blog</a>
-</nav>
-</header>
-<main>
-${body}
-</main>
-<footer>
-<div class="small">© ${new Date().getFullYear()} TravelPlugGuide · <a href="/privacy.html">Privacy</a> · <a href="/disclosure.html">Affiliate Disclosure</a></div>
-</footer>
-</body></html>`;
+function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+const tpl = (c)=>`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Plugs & Voltage in ${esc(c.name)} – TravelPlugGuide</title>
+  ${siteUrl ? `<link rel="canonical" href="${siteUrl.replace(/\/$/,'')}/countries/${encodeURIComponent(c.name.toLowerCase().replace(/\\s+/g,'-'))}.html">` : ''}
+  <meta name="description" content="Power plugs in ${esc(c.name)}: types ${esc((c.plugs||[]).join(', '))}, ${esc(c.voltage)}V, ${esc(c.freqText||c.frequency+'Hz')}. Do you need an adapter or converter?" />
+  <style>body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial,sans-serif;margin:24px;color:#0f172a}a{color:#0a6fae}</style>
+</head>
+<body>
+  <h1>${esc(c.name)}: plug types, voltage & frequency</h1>
+  <ul>
+    <li><strong>Plug types:</strong> ${(c.plugs||[]).map(p=>`Type ${esc(p)}`).join(', ')||'—'}</li>
+    <li><strong>Voltage:</strong> ${esc(c.voltage)}V</li>
+    <li><strong>Frequency:</strong> ${esc(c.freqText|| (c.frequency? (c.frequency+'Hz'):'—'))}</li>
+  </ul>
+  <p><a href="../">Back to checker</a></p>
+</body>
+</html>`;
+
+function normalizeCountry(raw) {
+  const name = raw.name || raw.country || raw.country_name || raw.countryName || '';
+  const plugs = raw.plugs || raw.plug_types || raw.plugTypes || raw.types || [];
+  const voltage = Number(raw.voltage || raw.voltage_v || raw.volts || raw.v || 0);
+  const freq = raw.frequency || raw.frequency_hz || raw.hz || raw.freq || 0;
+  const freqText = typeof freq === 'number' && freq > 0 ? `${freq}Hz` : String(freq || '').replace(/hz$/i, 'Hz');
+  return { name, plugs, voltage, freqText };
 }
 
-data.forEach(entry => {
-  const country = entry.country;
-  const slug = country.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g,'');
-  const plugs = normPlugs(entry);
-  const freq = normFreq(entry);
-  const desc = `In ${country}, the standard voltage is ${entry.voltage}V at ${freq}, and plugs are type ${plugs.join(', ')}. Learn if you need an adapter or converter before you travel.`;
+const data = JSON.parse(fs.readFileSync(DATA_PATH, 'utf8'));
+const list = Array.isArray(data) ? data : Object.entries(data).map(([k,v])=>({name:k, ...v}));
+const countries = list.map(normalizeCountry).filter(c=>c.name);
 
-  const affiliateBlock = `
-<div class="affiliate-box">
-<strong>Need a travel adapter for ${country}?</strong><br>
-<a href="https://www.amazon.com/s?k=travel+adapter+${encodeURIComponent(country)}+plug&tag=YOURTAGHERE" target="_blank" rel="nofollow sponsored">Buy a suitable adapter on Amazon</a>
-</div>`;
-  const lastUpdated = `<p class='small'>Last updated: ${today}</p>`;
-  const body = `<h1>Plug & Voltage Info for ${country}</h1><p>${desc}</p>${affiliateBlock}${lastUpdated}`;
-
-  const html = htmlPage(`Travel Plug & Voltage Info for ${country}`, body, desc, `/countries/${slug}.html`);
-  fs.writeFileSync(path.join(countriesDir, `${slug}.html`), html);
+countries.forEach(c => {
+  const fname = c.name.toLowerCase().replace(/\s+/g,'-') + '.html';
+  fs.writeFileSync(path.join(OUT_DIR, fname), tpl(c), 'utf8');
 });
 
-console.log(`Generated ${data.length} country pages`);
+console.log(`Generated ${countries.length} country pages.`);
